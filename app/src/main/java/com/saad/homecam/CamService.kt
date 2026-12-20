@@ -47,7 +47,12 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         super.onStartCommand(intent, flags, startId)
         if (running) return START_STICKY
 
-        startInForeground()
+        try {
+            startInForeground()
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         val prefs = getSharedPreferences("homecam", Context.MODE_PRIVATE)
         val password = prefs.getString("password", "") ?: ""
@@ -58,7 +63,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         try {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "homecam:wifi").apply { acquire() }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {}
 
         running = true
         bindCamera(prefs.getBoolean("front", false))
@@ -83,7 +88,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 29) {
+        if (Build.VERSION.SDK_INT >= 30) {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } else {
             startForeground(NOTIF_ID, n)
@@ -121,7 +126,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
             if (now - lastEncode < interval) return
             lastEncode = now
             srv.push(toJpeg(image))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
         } finally {
             image.close()
         }
@@ -179,8 +184,8 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         super.onDestroy()
         running = false
         server?.stop()
-        try { wake?.release() } catch (_: Exception) {}
-        try { wifi?.release() } catch (_: Exception) {}
+        try { wake?.release() } catch (e: Exception) {}
+        try { wifi?.release() } catch (e: Exception) {}
         exec.shutdown()
     }
 }

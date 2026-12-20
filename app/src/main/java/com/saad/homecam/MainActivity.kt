@@ -139,7 +139,7 @@ class MainActivity : Activity() {
                     if (addr is Inet4Address && !addr.isLoopbackAddress) return addr.hostAddress ?: continue
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {}
         return "your-phone-ip"
     }
 }

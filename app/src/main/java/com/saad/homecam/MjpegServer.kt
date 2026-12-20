@@ -50,7 +50,7 @@ class MjpegServer(private val port: Int, private val password: String) {
 
     fun stop() {
         running = false
-        try { serverSocket?.close() } catch (_: Exception) {}
+        try { serverSocket?.close() } catch (e: Exception) {}
         synchronized(lock) { lock.notifyAll() }
         pool.shutdownNow()
     }
@@ -105,10 +105,10 @@ class MjpegServer(private val port: Int, private val password: String) {
                 "/stream" -> stream(out)
                 else -> respond(out, "404 Not Found", "text/plain", "Not found".toByteArray())
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // client went away
         } finally {
-            try { s.close() } catch (_: Exception) {}
+            try { s.close() } catch (e: Exception) {}
         }
     }
 
