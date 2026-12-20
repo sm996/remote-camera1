@@ -1,0 +1,186 @@
+package com.saad.homecam
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Size
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+
+class CamService : LifecycleService(), ImageAnalysis.Analyzer {
+
+    companion object {
+        @Volatile var running = false
+        const val PORT = 8080
+        private const val CHANNEL = "homecam"
+        private const val NOTIF_ID = 1
+    }
+
+    private var server: MjpegServer? = null
+    private var wake: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+    private val exec = Executors.newSingleThreadExecutor()
+    private var lastEncode = 0L
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        if (running) return START_STICKY
+
+        startInForeground()
+
+        val prefs = getSharedPreferences("homecam", Context.MODE_PRIVATE)
+        val password = prefs.getString("password", "") ?: ""
+        server = MjpegServer(PORT, password).also { it.start() }
+
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "homecam:cpu").apply { acquire() }
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "homecam:wifi").apply { acquire() }
+        } catch (_: Exception) {}
+
+        running = true
+        bindCamera(prefs.getBoolean("front", false))
+        return START_STICKY
+    }
+
+    private fun startInForeground() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "HomeCam", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val piFlags = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), piFlags)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
+        else @Suppress("DEPRECATION") Notification.Builder(this)
+        val n = builder
+            .setContentTitle("HomeCam is streaming")
+            .setContentText("Camera is live on port $PORT")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        } else {
+            startForeground(NOTIF_ID, n)
+        }
+    }
+
+    private fun bindCamera(front: Boolean) {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            try {
+                val provider = future.get()
+                @Suppress("DEPRECATION")
+                val analysis = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(640, 480))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                analysis.setAnalyzer(exec, this)
+                val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA
+                else CameraSelector.DEFAULT_BACK_CAMERA
+                provider.unbindAll()
+                provider.bindToLifecycle(this, selector, analysis)
+            } catch (e: Exception) {
+                stopSelf()
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    // Runs on the background thread for every camera frame.
+    override fun analyze(image: ImageProxy) {
+        try {
+            val srv = server ?: return
+            val now = SystemClock.elapsedRealtime()
+            // ~10 frames/s while someone watches, 1 frame/s otherwise (saves battery)
+            val interval = if (srv.clients > 0) 100L else 1000L
+            if (now - lastEncode < interval) return
+            lastEncode = now
+            srv.push(toJpeg(image))
+        } catch (_: Exception) {
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun toJpeg(image: ImageProxy): ByteArray {
+        val w = image.width
+        val h = image.height
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+        val nv21 = ByteArray(w * h * 3 / 2)
+
+        val yBuf = yPlane.buffer
+        var pos = 0
+        for (row in 0 until h) {
+            yBuf.position(row * yPlane.rowStride)
+            yBuf.get(nv21, pos, w)
+            pos += w
+        }
+        val uBuf = uPlane.buffer
+        val vBuf = vPlane.buffer
+        val rowStride = uPlane.rowStride
+        val pixStride = uPlane.pixelStride
+        for (row in 0 until h / 2) {
+            for (col in 0 until w / 2) {
+                val idx = row * rowStride + col * pixStride
+                nv21[pos++] = vBuf.get(idx)
+                nv21[pos++] = uBuf.get(idx)
+            }
+        }
+
+        val baos = ByteArrayOutputStream()
+        YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 70, baos)
+        val jpeg = baos.toByteArray()
+
+        val rot = image.imageInfo.rotationDegrees
+        if (rot == 0) return jpeg
+        val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+        val m = Matrix().apply { postRotate(rot.toFloat()) }
+        val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        val out = ByteArrayOutputStream()
+        rotated.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        bmp.recycle()
+        rotated.recycle()
+        return out.toByteArray()
+    }
+
+    override fun onBind(intent: Intent): IBinder? {
+        super.onBind(intent)
+        return null
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        running = false
+        server?.stop()
+        try { wake?.release() } catch (_: Exception) {}
+        try { wifi?.release() } catch (_: Exception) {}
+        exec.shutdown()
+    }
+}
