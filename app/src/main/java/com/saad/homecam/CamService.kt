@@ -126,7 +126,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
             if (now - lastEncode < interval) return
             lastEncode = now
             srv.push(toJpeg(image))
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
         } finally {
             image.close()
         }
@@ -143,7 +143,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         val yBuf = yPlane.buffer
         var pos = 0
         for (row in 0 until h) {
-            yBuf.position(row * yPlane.rowStride)
+            (yBuf as java.nio.Buffer).position(row * yPlane.rowStride)
             yBuf.get(nv21, pos, w)
             pos += w
         }

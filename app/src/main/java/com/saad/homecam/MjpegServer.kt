@@ -5,6 +5,7 @@ import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStream
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
@@ -25,7 +26,7 @@ class MjpegServer(private val port: Int, private val password: String) {
     private var frameId = 0L
 
     @Volatile private var running = false
-    private var serverSocket: ServerSocket? = null
+    @Volatile private var serverSocket: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
     private val clientCount = AtomicInteger(0)
 
@@ -35,15 +36,21 @@ class MjpegServer(private val port: Int, private val password: String) {
     fun start() {
         running = true
         pool.execute {
+            var ss: ServerSocket? = null
             try {
-                val ss = ServerSocket(port)
+                ss = ServerSocket()
+                ss.reuseAddress = true
+                ss.bind(InetSocketAddress(port))
                 serverSocket = ss
+                // stop() may have been called before we got here
                 while (running) {
                     val s = ss.accept()
                     pool.execute { handle(s) }
                 }
             } catch (e: Exception) {
                 // socket closed on stop(), or port busy
+            } finally {
+                try { ss?.close() } catch (e: Exception) {}
             }
         }
     }
