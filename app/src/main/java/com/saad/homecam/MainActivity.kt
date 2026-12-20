@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var pass: EditText
     private lateinit var front: CheckBox
     private lateinit var toggle: Button
+    private lateinit var rotBtn: Button
 
     private val prefs by lazy { getSharedPreferences("homecam", Context.MODE_PRIVATE) }
 
@@ -57,6 +58,16 @@ class MainActivity : Activity() {
         }
         root.addView(front)
 
+        rotBtn = Button(this).apply {
+            setOnClickListener {
+                val next = (prefs.getInt("rotation", 0) + 1) % 4
+                prefs.edit().putInt("rotation", next).apply()
+                updateRotLabel()
+            }
+        }
+        root.addView(rotBtn)
+        updateRotLabel()
+
         toggle = Button(this).apply { setOnClickListener { onToggle() } }
         root.addView(toggle)
 
@@ -75,9 +86,27 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
+    private val ticker = object : Runnable {
+        override fun run() {
+            refresh()
+            status.postDelayed(this, 1000)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         refresh()
+        status.postDelayed(ticker, 1000)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        status.removeCallbacks(ticker)
+    }
+
+    private fun updateRotLabel() {
+        val deg = prefs.getInt("rotation", 0) * 90
+        rotBtn.text = "Picture rotation: $deg° (tap to change, applies on next start)"
     }
 
     private fun onToggle() {
@@ -125,21 +154,29 @@ class MainActivity : Activity() {
     private fun refresh() {
         val on = CamService.running
         toggle.text = if (on) "Stop camera" else "Start camera"
+        val err = CamService.lastError
         status.text = if (on) {
             "LIVE\nOpen in any browser on the same Wi-Fi:\nhttp://${localIp()}:${CamService.PORT}\n" +
-                "Username: admin\nPassword: ${prefs.getString("password", "")}"
-        } else "Stopped"
+                "Username: admin\nPassword: ${prefs.getString("password", "")}" +
+                (if (err != null) "\n\nProblem: $err" else "")
+        } else if (err != null) "Stopped: $err" else "Stopped"
     }
 
     private fun localIp(): String {
+        var fallback: String? = null
         try {
             for (ni in NetworkInterface.getNetworkInterfaces()) {
                 if (!ni.isUp || ni.isLoopback) continue
                 for (addr in ni.inetAddresses) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) return addr.hostAddress ?: continue
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val n = ni.name.lowercase()
+                        if (n.startsWith("wlan") || n.startsWith("eth") || n.startsWith("ap")) return ip
+                        if (fallback == null) fallback = ip
+                    }
                 }
             }
         } catch (e: Exception) {}
-        return "your-phone-ip"
+        return fallback ?: "your-phone-ip"
     }
 }

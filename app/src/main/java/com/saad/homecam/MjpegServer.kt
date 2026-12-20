@@ -19,7 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger
  *   /snapshot.jpg-> single picture
  * Everything needs HTTP Basic auth: user "admin" + the password set in the app.
  */
-class MjpegServer(private val port: Int, private val password: String) {
+class MjpegServer(
+    private val port: Int,
+    private val password: String,
+    private val onError: (String) -> Unit = {}
+) {
 
     private val lock = Object()
     private var latest: ByteArray? = null
@@ -49,6 +53,7 @@ class MjpegServer(private val port: Int, private val password: String) {
                 }
             } catch (e: Exception) {
                 // socket closed on stop(), or port busy
+                if (running) onError("Could not open port $port (already in use?)")
             } finally {
                 try { ss?.close() } catch (e: Exception) {}
             }

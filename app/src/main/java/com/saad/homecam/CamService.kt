@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Size
+import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -32,6 +33,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
 
     companion object {
         @Volatile var running = false
+        @Volatile var lastError: String? = null
         const val PORT = 8080
         private const val CHANNEL = "homecam"
         private const val NOTIF_ID = 1
@@ -46,6 +48,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (running) return START_STICKY
+        lastError = null
 
         try {
             startInForeground()
@@ -56,7 +59,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
 
         val prefs = getSharedPreferences("homecam", Context.MODE_PRIVATE)
         val password = prefs.getString("password", "") ?: ""
-        server = MjpegServer(PORT, password).also { it.start() }
+        server = MjpegServer(PORT, password) { msg -> lastError = msg }.also { it.start() }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "homecam:cpu").apply { acquire() }
@@ -66,7 +69,13 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         } catch (e: Exception) {}
 
         running = true
-        bindCamera(prefs.getBoolean("front", false))
+        val rotation = when (prefs.getInt("rotation", 0)) {
+            1 -> Surface.ROTATION_90
+            2 -> Surface.ROTATION_180
+            3 -> Surface.ROTATION_270
+            else -> Surface.ROTATION_0
+        }
+        bindCamera(prefs.getBoolean("front", false), rotation)
         return START_STICKY
     }
 
@@ -95,7 +104,7 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         }
     }
 
-    private fun bindCamera(front: Boolean) {
+    private fun bindCamera(front: Boolean, rotation: Int) {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
@@ -103,14 +112,21 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
                 @Suppress("DEPRECATION")
                 val analysis = ImageAnalysis.Builder()
                     .setTargetResolution(Size(640, 480))
+                    .setTargetRotation(rotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 analysis.setAnalyzer(exec, this)
                 val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA
                 else CameraSelector.DEFAULT_BACK_CAMERA
-                provider.unbindAll()
-                provider.bindToLifecycle(this, selector, analysis)
+                if (provider.hasCamera(selector)) {
+                    provider.unbindAll()
+                    provider.bindToLifecycle(this, selector, analysis)
+                } else {
+                    lastError = if (front) "This phone has no front camera" else "No camera found"
+                    stopSelf()
+                }
             } catch (e: Exception) {
+                lastError = "Camera failed: ${e.message}"
                 stopSelf()
             }
         }, ContextCompat.getMainExecutor(this))
