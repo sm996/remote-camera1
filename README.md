@@ -26,9 +26,21 @@ No cloud, no subscription. Watch from any browser.
 3. Set battery usage for HomeCam to **Unrestricted** in Android settings.
 4. On another device (same Wi-Fi) open the address shown in the app.
 
-## Watching from outside the house
+## Watching from anywhere (mobile data, other Wi-Fi)
 Do not open router ports (this server uses plain HTTP). Install the free **Tailscale**
-app on both phones and use the old phone's Tailscale IP: `http://100.x.y.z:8080`.
+app on the camera phone and on your viewing phone, sign in to the same account, then open
+`http://100.x.y.z:8080` (the address starting with 100. shown in HomeCam). Tailscale encrypts
+the connection and works over mobile data.
+
+## Keeping it running and protected
+Tap the three buttons in the app once: background battery use, unrestricted mobile data
+(works with Data Saver on), and uninstall protection (device administrator).
+Stopping the camera in the app asks for the password.
+
+Limits: uninstall protection is a normal Android device administrator. Anyone who knows
+the phone's lock code can switch it off in Settings and then uninstall. Approval from
+another device would need Android Enterprise / device-owner setup or an online account,
+which this app does not have.
 
 ## Not included yet (possible next steps)
 Motion detection and alerts, recording to storage, audio, HTTPS, start on boot.
