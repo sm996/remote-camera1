@@ -176,10 +176,12 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         }
 
         val baos = ByteArrayOutputStream()
-        YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 70, baos)
+        val rot = image.imageInfo.rotationDegrees
+        // rotated frames are encoded twice, so use higher quality on the first pass
+        val firstQuality = if (rot == 0) 70 else 90
+        YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), firstQuality, baos)
         val jpeg = baos.toByteArray()
 
-        val rot = image.imageInfo.rotationDegrees
         if (rot == 0) return jpeg
         val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
         val m = Matrix().apply { postRotate(rot.toFloat()) }

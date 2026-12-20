@@ -10,6 +10,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -32,6 +34,7 @@ class MjpegServer(
     @Volatile private var running = false
     @Volatile private var serverSocket: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
+    private val watchdog = Executors.newSingleThreadScheduledExecutor()
     private val clientCount = AtomicInteger(0)
 
     /** Number of people currently watching /stream. */
@@ -64,6 +67,7 @@ class MjpegServer(
         running = false
         try { serverSocket?.close() } catch (e: Exception) {}
         synchronized(lock) { lock.notifyAll() }
+        watchdog.shutdownNow()
         pool.shutdownNow()
     }
 
@@ -114,7 +118,7 @@ class MjpegServer(
                     if (f == null) respond(out, "503 Service Unavailable", "text/plain", "No frame yet".toByteArray())
                     else respond(out, "200 OK", "image/jpeg", f)
                 }
-                "/stream" -> stream(out)
+                "/stream" -> stream(out, s)
                 else -> respond(out, "404 Not Found", "text/plain", "Not found".toByteArray())
             }
         } catch (e: Exception) {
@@ -124,13 +128,24 @@ class MjpegServer(
         }
     }
 
-    private fun stream(out: OutputStream) {
+    private fun stream(out: OutputStream, s: Socket) {
         clientCount.incrementAndGet()
+        // Java sockets have no write timeout: close the socket if a write hangs > 10 s
+        // (viewer vanished without closing the connection).
+        val writeStart = AtomicLong(0)
+        val guard = watchdog.scheduleWithFixedDelay({
+            val t = writeStart.get()
+            if (t != 0L && System.currentTimeMillis() - t > 10000) {
+                try { s.close() } catch (e: Exception) {}
+            }
+        }, 5, 5, TimeUnit.SECONDS)
         try {
+            writeStart.set(System.currentTimeMillis())
             out.write(
                 ("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
                     "Cache-Control: no-store\r\nConnection: close\r\n\r\n").toByteArray()
             )
+            writeStart.set(0)
             var last = -1L
             while (running) {
                 var frame: ByteArray? = null
@@ -140,12 +155,15 @@ class MjpegServer(
                     last = frameId
                 }
                 val f = frame ?: continue
+                writeStart.set(System.currentTimeMillis())
                 out.write("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${f.size}\r\n\r\n".toByteArray())
                 out.write(f)
                 out.write("\r\n".toByteArray())
                 out.flush()
+                writeStart.set(0)
             }
         } finally {
+            guard.cancel(false)
             clientCount.decrementAndGet()
         }
     }
