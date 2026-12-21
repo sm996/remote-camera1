@@ -157,21 +157,23 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         val nv21 = ByteArray(w * h * 3 / 2)
 
         val yBuf = yPlane.buffer
+        yBuf.position(0)
         var pos = 0
         for (row in 0 until h) {
-            (yBuf as java.nio.Buffer).position(row * yPlane.rowStride)
-            yBuf.get(nv21, pos, w)
-            pos += w
+            yBuf.position(row * yPlane.rowStride)
+            for (col in 0 until w) nv21[pos++] = yBuf.get()
         }
         val uBuf = uPlane.buffer
         val vBuf = vPlane.buffer
-        val rowStride = uPlane.rowStride
-        val pixStride = uPlane.pixelStride
+        uBuf.position(0)
+        vBuf.position(0)
+        pos = w * h
         for (row in 0 until h / 2) {
             for (col in 0 until w / 2) {
-                val idx = row * rowStride + col * pixStride
-                nv21[pos++] = vBuf.get(idx)
-                nv21[pos++] = uBuf.get(idx)
+                val uIdx = row * uPlane.rowStride + col * uPlane.pixelStride
+                val vIdx = row * vPlane.rowStride + col * vPlane.pixelStride
+                nv21[pos++] = vBuf.get(vIdx)
+                nv21[pos++] = uBuf.get(uIdx)
             }
         }
 
