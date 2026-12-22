@@ -26,11 +26,21 @@ No cloud, no subscription. Watch from any browser.
 3. Set battery usage for HomeCam to **Unrestricted** in Android settings.
 4. On another device (same Wi-Fi) open the address shown in the app.
 
+## Using the Android viewer app
+Install `viewer-debug.apk` on the phone you want to watch from. Connect that phone
+and the camera phone to the same Tailscale account, or use the camera phone's
+local Wi-Fi address while both phones are on the same network. In HomeCam Viewer,
+enter the camera address, port `8080`, username `admin`, and the password set in
+HomeCam, then tap **Watch live**.
+
 ## Watching from anywhere (mobile data, other Wi-Fi)
 Do not open router ports (this server uses plain HTTP). Install the free **Tailscale**
 app on the camera phone and on your viewing phone, sign in to the same account, then open
 `http://100.x.y.z:8080` (the address starting with 100. shown in HomeCam). Tailscale encrypts
 the connection and works over mobile data.
+
+GitHub Actions publishes separate **HomeCam-camera-apk** and
+**HomeCam-viewer-apk** artifacts.
 
 ## Keeping it running and protected
 Tap the three buttons in the app once: background battery use, unrestricted mobile data
