@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "HomeCam"
-include(":app", ":viewer")
+include(":app", ":viewer", ":relay")

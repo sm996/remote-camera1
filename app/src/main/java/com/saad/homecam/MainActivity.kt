@@ -23,8 +23,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.saad.homecam.relay.RelayCrypto
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.net.URI
 import java.security.SecureRandom
 
 class MainActivity : Activity() {
@@ -35,6 +37,9 @@ class MainActivity : Activity() {
     private lateinit var toggle: Button
     private lateinit var rotBtn: Button
     private lateinit var protectBtn: Button
+    private lateinit var relayEnabled: CheckBox
+    private lateinit var relayUrl: EditText
+    private lateinit var pairingCodeLabel: TextView
 
     private val prefs by lazy { getSharedPreferences("homecam", Context.MODE_PRIVATE) }
 
@@ -66,6 +71,56 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("front", false)
         }
         root.addView(front)
+
+        root.addView(TextView(this).apply {
+            setPadding(0, pad, 0, 0)
+            textSize = 18f
+            text = "Secure remote relay (optional)"
+        })
+        root.addView(TextView(this).apply {
+            text = "Deploy the included Cloudflare Worker, then enter its HTTPS address. " +
+                "The relay forwards end-to-end encrypted frames and does not store them."
+        })
+        relayEnabled = CheckBox(this).apply {
+            text = "Enable cloud relay"
+            isChecked = prefs.getBoolean("relayEnabled", false)
+        }
+        root.addView(relayEnabled)
+        relayUrl = EditText(this).apply {
+            hint = "Relay URL, e.g. https://homecam-relay.example.workers.dev"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+            setText(prefs.getString("relayUrl", ""))
+        }
+        root.addView(relayUrl)
+        pairingCodeLabel = TextView(this).apply {
+            setPadding(0, pad / 2, 0, 0)
+            textSize = 16f
+            text = "Pairing code: ${pairingCode()}\nKeep this code private; enter it in HomeCam Viewer."
+        }
+        root.addView(pairingCodeLabel)
+        root.addView(Button(this).apply {
+            text = "Share pairing code"
+            setOnClickListener {
+                val code = pairingCode()
+                val share = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, "HomeCam pairing code: $code")
+                startActivity(Intent.createChooser(share, "Send the pairing code privately"))
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Generate a new pairing code"
+            setOnClickListener {
+                if (CamService.running) {
+                    Toast.makeText(this@MainActivity, "Stop the camera before changing its pairing code", Toast.LENGTH_LONG).show()
+                } else {
+                    val code = RelayCrypto.createPairingCode()
+                    prefs.edit().putString("relayPairingCode", code).apply()
+                    pairingCodeLabel.text = "Pairing code: $code\nKeep this code private; enter it in HomeCam Viewer."
+                }
+            }
+        })
 
         rotBtn = Button(this).apply {
             setOnClickListener {
@@ -103,9 +158,8 @@ class MainActivity : Activity() {
             setPadding(0, pad, 0, 0)
             text = "Tips:\n" +
                 "- Keep the phone plugged in to power.\n" +
-                "- To watch from anywhere (mobile data, other Wi-Fi), install the free Tailscale " +
-                "app on this phone and on your viewing phone, sign in to the same account, and " +
-                "open the Tailscale address shown above (the one starting with 100.).\n" +
+                "- For remote viewing, enable the cloud relay and use the same private pairing code " +
+                "in HomeCam Viewer. Tailscale also works as an alternative.\n" +
                 "- Do not open router ports."
         })
 
@@ -133,6 +187,28 @@ class MainActivity : Activity() {
     private fun updateRotLabel() {
         val deg = prefs.getInt("rotation", 0) * 90
         rotBtn.text = "Picture rotation: $deg° (tap to change, applies on next start)"
+    }
+
+    private fun pairingCode(): String {
+        val saved = prefs.getString("relayPairingCode", null)
+        if (saved != null && RelayCrypto.isValidPairingCode(saved)) return saved
+        val generated = RelayCrypto.createPairingCode()
+        prefs.edit().putString("relayPairingCode", generated).apply()
+        return generated
+    }
+
+    private fun validRelayUrl(value: String): Boolean {
+        val uri = try {
+            URI(value.trim())
+        } catch (e: Exception) {
+            return false
+        }
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrBlank() &&
+            uri.userInfo == null &&
+            uri.query == null &&
+            uri.fragment == null &&
+            (uri.path.isNullOrEmpty() || uri.path == "/")
     }
 
     private fun openSettings(intent: Intent) {
@@ -196,7 +272,18 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Password must be at least 6 characters", Toast.LENGTH_LONG).show()
             return
         }
-        prefs.edit().putString("password", p).putBoolean("front", front.isChecked).apply()
+        val remoteEnabled = relayEnabled.isChecked
+        val remoteUrl = relayUrl.text.toString().trim()
+        if (remoteEnabled && !validRelayUrl(remoteUrl)) {
+            relayUrl.error = "Enter the relay's HTTPS base URL"
+            return
+        }
+        prefs.edit()
+            .putString("password", p)
+            .putBoolean("front", front.isChecked)
+            .putBoolean("relayEnabled", remoteEnabled)
+            .putString("relayUrl", remoteUrl)
+            .apply()
 
         val needed = mutableListOf<String>()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
@@ -263,6 +350,9 @@ class MainActivity : Activity() {
         status.text = if (on) {
             "LIVE\nOpen one of these in a browser (Wi-Fi address for home, 100.x for Tailscale):\n" +
                 addresses() + "Username: admin\nPassword: the one you set" +
+                (if (prefs.getBoolean("relayEnabled", false)) {
+                    "\n\nCloud relay: ${CamService.relayStatus ?: "Connecting"}\nPairing code: ${pairingCode()}"
+                } else "") +
                 (if (err != null) "\n\nProblem: $err" else "")
         } else if (err != null) "Stopped: $err" else "Stopped"
     }

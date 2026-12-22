@@ -26,6 +26,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
+import com.saad.homecam.relay.CloudRelayClient
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
@@ -34,21 +35,25 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
     companion object {
         @Volatile var running = false
         @Volatile var lastError: String? = null
+        @Volatile var relayStatus: String? = null
         const val PORT = 8080
         private const val CHANNEL = "homecam"
         private const val NOTIF_ID = 1
     }
 
     private var server: MjpegServer? = null
+    private var relay: CloudRelayClient? = null
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
     private val exec = Executors.newSingleThreadExecutor()
     private var lastEncode = 0L
+    private var lastRemoteSend = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (running) return START_STICKY
         lastError = null
+        relayStatus = null
 
         try {
             startInForeground()
@@ -60,6 +65,18 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         val prefs = getSharedPreferences("homecam", Context.MODE_PRIVATE)
         val password = prefs.getString("password", "") ?: ""
         server = MjpegServer(PORT, password) { msg -> lastError = msg }.also { it.start() }
+        if (prefs.getBoolean("relayEnabled", false)) {
+            try {
+                relay = CloudRelayClient(
+                    prefs.getString("relayUrl", "") ?: "",
+                    prefs.getString("relayPairingCode", "") ?: "",
+                    CloudRelayClient.Role.CAMERA,
+                    onState = { relayStatus = it }
+                ).also { it.start() }
+            } catch (e: Exception) {
+                relayStatus = "Relay setup failed: ${e.message ?: "check relay settings"}"
+            }
+        }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "homecam:cpu").apply { acquire() }
@@ -137,11 +154,21 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         try {
             val srv = server ?: return
             val now = SystemClock.elapsedRealtime()
-            // ~10 frames/s while someone watches, 1 frame/s otherwise (saves battery)
-            val interval = if (srv.clients > 0) 100L else 1000L
+            // Local viewers get up to 10 fps; cloud relay is capped at 5 fps.
+            val remoteViewer = relay?.viewerConnected == true
+            val interval = when {
+                srv.clients > 0 -> 100L
+                remoteViewer -> 200L
+                else -> 1000L
+            }
             if (now - lastEncode < interval) return
             lastEncode = now
-            srv.push(toJpeg(image))
+            val jpeg = toJpeg(image)
+            srv.push(jpeg)
+            if (remoteViewer && now - lastRemoteSend >= 200L) {
+                lastRemoteSend = now
+                relay?.sendFrame(jpeg)
+            }
         } catch (e: Throwable) {
         } finally {
             image.close()
@@ -204,6 +231,9 @@ class CamService : LifecycleService(), ImageAnalysis.Analyzer {
         super.onDestroy()
         running = false
         server?.stop()
+        relay?.stop()
+        relay = null
+        relayStatus = null
         try { wake?.release() } catch (e: Exception) {}
         try { wifi?.release() } catch (e: Exception) {}
         exec.shutdown()

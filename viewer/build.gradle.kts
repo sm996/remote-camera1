@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+dependencies {
+    implementation(project(":relay"))
+}
+
 android {
     namespace = "com.saad.homecam.viewer"
     compileSdk = 34
