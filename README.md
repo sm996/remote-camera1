@@ -42,13 +42,17 @@ paid plan if you require zero hosting charges.
 
 ### Deploy the free relay
 1. Create a free Cloudflare account.
-2. On a computer with Node.js installed, open a terminal in `cloud-relay`.
-3. Run `npx wrangler@latest login`, approve access in the browser, then run
-   `npx wrangler@latest deploy`.
-4. Copy the `https://...workers.dev` URL printed after deploy.
-5. In HomeCam, enable **cloud relay**, enter that HTTPS URL, and start the camera.
+2. In Cloudflare, create a custom API token with **Workers Scripts: Edit** and
+   **Account Settings: Read** permissions. Copy the token and your Cloudflare account ID.
+3. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add
+   repository secrets named `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+4. Merge the setup PR, then open **Actions → Deploy HomeCam Relay → Run workflow** and
+   confirm the deployment. These steps can be done in a phone browser; desktop-site mode
+   may make the settings easier to find.
+5. Open the finished deployment run and copy the `https://...workers.dev` URL from its log.
+6. In HomeCam, enable **cloud relay**, enter that HTTPS URL, and start the camera.
    Use **Share pairing code** to send the code privately to the viewing phone.
-6. In HomeCam Viewer, select **Connect through secure cloud relay**, enter the same
+7. In HomeCam Viewer, select **Connect through secure cloud relay**, enter the same
    HTTPS URL and pairing code, then tap **Watch live**.
 
 The pairing code is secret. Anyone with it can try to join that camera room.
