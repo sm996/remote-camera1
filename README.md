@@ -1,7 +1,7 @@
 # HomeCam
 
 Turns an old Android phone (Android 5.0+) into a password-protected security camera.
-No cloud, no subscription. Watch from any browser.
+Local viewing needs no cloud account. Optional remote relay uses a free Cloudflare account.
 
 ## How it works
 - The old phone runs a small web server and streams its camera (MJPEG).
@@ -10,11 +10,11 @@ No cloud, no subscription. Watch from any browser.
 
 ## Get the APK (pick one)
 
-### A) GitHub (no PC software needed)
+### A) GitHub
 1. Create a free GitHub account and a new empty repository.
 2. Upload all files from this folder (keep the folder structure, including `.github`).
 3. Open the repository's **Actions** tab, wait for "Build APK" to finish (a few minutes).
-4. Open the finished run, download the **HomeCam-apk** artifact, unzip it and install `app-debug.apk` on the old phone (allow "install unknown apps").
+4. Open the finished run and download **HomeCam-camera-apk** for the camera phone or **HomeCam-viewer-apk** for the viewing phone.
 
 ### B) Android Studio (on a PC)
 1. Install Android Studio, choose **Open** and select this folder.
@@ -26,11 +26,49 @@ No cloud, no subscription. Watch from any browser.
 3. Set battery usage for HomeCam to **Unrestricted** in Android settings.
 4. On another device (same Wi-Fi) open the address shown in the app.
 
-## Watching from anywhere (mobile data, other Wi-Fi)
-Do not open router ports (this server uses plain HTTP). Install the free **Tailscale**
-app on the camera phone and on your viewing phone, sign in to the same account, then open
-`http://100.x.y.z:8080` (the address starting with 100. shown in HomeCam). Tailscale encrypts
-the connection and works over mobile data.
+## Using the Android viewer app
+Install `viewer-debug.apk` on the phone you want to watch from. Connect that phone
+to the same Wi-Fi and use the camera phone's local IP, port `8080`, username
+`admin`, and the password set in HomeCam. For remote viewing, configure the
+optional secure cloud relay below.
+
+## Secure remote viewing without a VPN
+HomeCam can relay encrypted frames through a free Cloudflare Workers Durable Object.
+The relay does not store frames and does not have the key needed to decrypt them.
+It forwards only while a viewer is connected, at up to 5 frames per second, with
+up to two viewers. The Cloudflare Free plan has daily limits; if reached, the relay
+may stop working until the quota resets. Do not upgrade the Cloudflare account to a
+paid plan if you require zero hosting charges.
+
+### Deploy the free relay
+1. Create a free Cloudflare account.
+2. In Cloudflare, create a custom API token with **Workers Scripts: Edit** and
+   **Account Settings: Read** permissions. Copy the token and your Cloudflare account ID.
+3. In the GitHub repository, open **Settings → Secrets and variables → Actions** and add
+   repository secrets named `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+4. Merge the setup PR, then open **Actions → Deploy HomeCam Relay → Run workflow** and
+   confirm the deployment. These steps can be done in a phone browser; desktop-site mode
+   may make the settings easier to find.
+5. Open the finished deployment run and copy the `https://...workers.dev` URL from its log.
+6. In HomeCam, enable **cloud relay**, enter that HTTPS URL, and start the camera.
+   Use **Share pairing code** to send the code privately to the viewing phone.
+7. In HomeCam Viewer, select **Connect through secure cloud relay**, enter the same
+   HTTPS URL and pairing code, then tap **Watch live**.
+
+The pairing code is secret. Anyone with it can try to join that camera room.
+Frames are encrypted on the camera phone with AES-GCM before leaving the device;
+the Worker sees connection metadata and encrypted bytes, not the video. The free
+Cloudflare plan stops requests after its daily quota rather than charging for
+overages. Limits and pricing can change; check Cloudflare's current
+[Workers](https://developers.cloudflare.com/workers/platform/pricing/) and
+[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+pricing before deployment.
+
+Same-Wi-Fi viewing remains available without deploying the relay. Do not open
+router ports; the local server uses HTTP.
+
+GitHub Actions publishes separate **HomeCam-camera-apk** and
+**HomeCam-viewer-apk** artifacts.
 
 ## Keeping it running and protected
 Tap the three buttons in the app once: background battery use, unrestricted mobile data

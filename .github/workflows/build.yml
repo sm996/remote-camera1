@@ -17,5 +17,9 @@ jobs:
         run: ./gradlew --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: HomeCam-apk
+          name: HomeCam-camera-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeCam-viewer-apk
+          path: viewer/build/outputs/apk/debug/viewer-debug.apk
