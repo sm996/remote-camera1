@@ -110,7 +110,7 @@ class ViewerActivity : Activity() {
         EditText(this).apply {
             hint = "$label — $hintText"
             this.inputType = inputType
-            singleLine = true
+            setSingleLine(true)
         }
 
     private fun connect() {
